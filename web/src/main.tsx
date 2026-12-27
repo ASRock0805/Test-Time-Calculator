@@ -2,7 +2,8 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import {
-  batchStats, dedupeRecords, formatDuration, parseMeasurementFile,
+  batchStats, dedupeRecords, floatTime, format24h, formatClock24h,
+  formatDuration, parse24h, parseMeasurementFile,
 } from "./core/schedule";
 import type { MeasurementRecord } from "./core/schedule";
 import "./styles.css";
@@ -22,17 +23,36 @@ function sampleFiles(): { name: string; text: string }[] {
   }));
 }
 
+const PRESETS: [string, string, string][] = [
+  ["08:30–17:30", "08:30", "17:30"],
+  ["16:00–00:30", "16:00", "00:30"],
+  ["22:00–06:30", "22:00", "06:30"],
+];
+
 /** Root analyzer component. */
 function App() {
   const [records, setRecords] = useState<MeasurementRecord[]>([]);
   const [notices, setNotices] = useState<string[]>([]);
   const [selected, setSelected] = useState<MeasurementRecord | null>(null);
   const [dark, setDark] = useState(false);
+  const [windowStart, setWindowStart] = useState("08:30");
+  const [windowEnd, setWindowEnd] = useState("17:30");
   const stats = batchStats(records);
+  const startSec = parse24h(windowStart);
+  const endSec = parse24h(windowEnd);
+  const overnight = startSec !== null && endSec !== null && endSec < startSec;
+  const windowFloat = floatTime(stats.totalSeconds, windowEnd, windowStart);
+  const windowSeconds = startSec !== null && endSec !== null
+    ? (overnight ? endSec + 86400 - startSec : endSec - startSec) : null;
   const minStart = records.length ? Math.min(...records.map((r) => r.startMs)) : 0;
   const spanMs = Math.max(stats.spanSeconds * 1000, 1);
+  const tickStep = stats.spanSeconds <= 7200 ? 900 : stats.spanSeconds <= 14400 ? 1800
+    : stats.spanSeconds <= 43200 ? 3600 : 7200;
+  const ticks: number[] = [];
+  for (let t = Math.ceil(minStart / (tickStep * 1000)) * tickStep * 1000;
+       t <= minStart + spanMs; t += tickStep * 1000) ticks.push(t);
 
-  /** Import files, appending or replacing, with dedupe and error reporting. */
+  /** Import files with dedupe and error reporting. */
   async function importFiles(files: { name: string; text: string }[], append: boolean) {
     const parsed: MeasurementRecord[] = [];
     const errors: string[] = [];
@@ -41,8 +61,7 @@ function App() {
       if (typeof result === "string") errors.push(`${file.name}: ${result}`);
       else parsed.push(result);
     }
-    const combined = append ? [...records, ...parsed] : parsed;
-    const { records: unique, duplicates } = dedupeRecords(combined);
+    const { records: unique, duplicates } = dedupeRecords(append ? [...records, ...parsed] : parsed);
     setRecords(unique);
     const messages = [...errors];
     if (duplicates > 0) messages.push(`${duplicates} duplicate record(s) skipped.`);
@@ -50,28 +69,25 @@ function App() {
     setNotices(messages);
   }
 
-  /** Read browser File objects and import them. */
+  /** Read browser files and import. */
   async function importBrowserFiles(list: FileList | File[], append: boolean) {
-    const files = await Promise.all(
-      [...list].map(async (f) => ({ name: f.name, text: await f.text() })),
+    await importFiles(
+      await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() }))),
+      append,
     );
-    await importFiles(files, append);
   }
 
-  /** Export the summary report as CSV. */
+  /** Export summary CSV with 24-hour timestamps. */
   function exportReport() {
     const rows = [
       ["Total Test Time (s)", String(stats.totalSeconds)],
       ["Overall Span (s)", String(stats.spanSeconds)],
-      ["Float Time (s)", String(stats.floatSeconds)],
+      ["Float Time (s)", String(windowFloat ?? stats.floatSeconds)],
       [],
       ["File", "Start Time", "End Time", "Test Time (s)", "Test Method"],
       ...records.map((r) => [
-        r.fileName,
-        new Date(r.startMs).toISOString(),
-        new Date(r.endMs).toISOString(),
-        String((r.endMs - r.startMs) / 1000),
-        `"${r.method.replaceAll('"', '""')}"`,
+        r.fileName, format24h(r.startMs), format24h(r.endMs),
+        String((r.endMs - r.startMs) / 1000), `"${r.method.replaceAll('"', '""')}"`,
       ]),
     ];
     const url = URL.createObjectURL(new Blob([rows.map((r) => r.join(",")).join("\n")], { type: "text/csv" }));
@@ -82,85 +98,188 @@ function App() {
     URL.revokeObjectURL(url);
   }
 
+  /** Align the work window to loaded logs. */
+  function fitLogs() {
+    if (!records.length) return;
+    setWindowStart(formatClock24h(minStart));
+    setWindowEnd(formatClock24h(Math.max(...records.map((r) => r.endMs))));
+  }
+
+  const clockInput = (
+    label: string, value: string, set: (v: string) => void,
+  ) => (
+    <label class="inline-flex items-center gap-2">{label}
+      <input type="text" inputMode="numeric" value={value} placeholder="HH:MM"
+        class="min-h-11 border px-2 w-24 font-mono tabular-nums"
+        aria-invalid={parse24h(value) === null}
+        onInput={(e) => set((e.target as HTMLInputElement).value)}
+        onBlur={() => {
+          const parsed = parse24h(value);
+          if (parsed !== null) {
+            const pad = (n: number) => String(n).padStart(2, "0");
+            set(`${pad(Math.floor(parsed / 3600))}:${pad(Math.floor((parsed % 3600) / 60))}`);
+          }
+        }} />
+    </label>
+  );
+
   return (
     <div class={dark ? "dark" : ""}>
-      <main class="mx-auto max-w-5xl px-4 py-6">
-        <header class="flex flex-wrap items-center gap-3">
-          <div>
-            <h1 class="text-xl font-semibold">Test-Time Calculator</h1>
-            <p>RF/OTA Test Log Duration &amp; Timeline Analyzer</p>
-          </div>
+      <main class="mx-auto max-w-5xl px-4 py-4 tabular-nums">
+        <header class="flex flex-wrap items-center gap-3 border-b pb-3">
+          <h1 class="text-lg font-semibold">Test-Time Calculator</h1>
+          <span class="text-sm">RF/OTA Test Log Duration &amp; Timeline Analyzer</span>
+          <span class="flex-1" />
+          <a class="min-h-11 inline-flex items-center" href="https://github.com/ASRock0805/Test-Time-Calculator">GitHub</a>
           <button class="min-h-11 px-3 border" onClick={() => setDark(!dark)}>{dark ? "Light" : "Dark"}</button>
         </header>
-        <section
-          class="border border-dashed p-4 my-4"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => { e.preventDefault(); void importBrowserFiles(e.dataTransfer?.files ?? [], true); }}
-        >
-          <p>Drop measurement .csv files here (append), or choose files:</p>
-          <div class="flex flex-wrap gap-2 mt-2">
-            <label class="min-h-11 px-4 border inline-flex items-center cursor-pointer">
-              Import CSV (Replace)
-              <input type="file" accept=".csv" multiple class="hidden"
-                onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) void importBrowserFiles(f, false); }} />
-            </label>
-            <label class="min-h-11 px-4 border inline-flex items-center cursor-pointer">
-              Append Import
-              <input type="file" accept=".csv" multiple class="hidden"
-                onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) void importBrowserFiles(f, true); }} />
-            </label>
-            <button class="min-h-11 px-4 border" onClick={() => void importFiles(sampleFiles(), false)}>
-              Load Sample Dataset
-            </button>
-            <button class="min-h-11 px-4 border" disabled={records.length === 0} onClick={exportReport}>
-              Export Summary CSV
-            </button>
+        <section class="grid md:grid-cols-2 gap-3 my-3">
+          <div
+            class="border border-dashed p-3"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => { e.preventDefault(); void importBrowserFiles(e.dataTransfer?.files ?? [], true); }}
+          >
+            {records.length === 0
+              ? <p>Drop measurement .csv files here, or choose files below.</p>
+              : <p>{records.length} file(s) loaded. Drop more to append.</p>}
+            <div class="flex flex-wrap gap-2 mt-2">
+              <label class="min-h-11 px-3 border inline-flex items-center cursor-pointer">
+                {records.length === 0 ? "Import CSV" : "+ Append CSV"}
+                <input type="file" accept=".csv" multiple class="hidden"
+                  onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) void importBrowserFiles(f, records.length > 0); }} />
+              </label>
+              {records.length > 0 && (
+                <label class="min-h-11 px-3 border inline-flex items-center cursor-pointer">
+                  Replace
+                  <input type="file" accept=".csv" multiple class="hidden"
+                    onChange={(e) => { const f = (e.target as HTMLInputElement).files; if (f) void importBrowserFiles(f, false); }} />
+                </label>
+              )}
+              <button class="min-h-11 px-3 border" onClick={() => void importFiles(sampleFiles(), false)}>
+                Load Sample Dataset
+              </button>
+              <button class="min-h-11 px-3 border" disabled={records.length === 0} onClick={exportReport}>
+                Export Summary CSV
+              </button>
+              {records.length > 0 && (
+                <button class="min-h-11 px-3 border" onClick={() => { setRecords([]); setNotices([]); setSelected(null); }}>
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <div class="border p-3">
+            <h2 class="text-sm font-semibold">Work Window / Shift (24h)</h2>
+            <div class="flex flex-wrap items-center gap-2 mt-2">
+              {clockInput("Start", windowStart, setWindowStart)}
+              <span>→</span>
+              {clockInput("End", windowEnd, setWindowEnd)}
+              {overnight && <span class="border px-2 py-1 text-sm">+1d (Overnight)</span>}
+              {windowSeconds !== null && (
+                <span>{Math.floor(windowSeconds / 3600)}h {String(Math.floor((windowSeconds % 3600) / 60)).padStart(2, "0")}m</span>
+              )}
+            </div>
+            {(startSec === null || endSec === null) && <p role="alert">Use HH:MM, HH:MM:SS, or HHMM (00–23).</p>}
+            <div class="flex flex-wrap gap-2 mt-2">
+              {PRESETS.map(([label, s, e]) => (
+                <button key={label} class="min-h-11 px-3 border rounded-full"
+                  onClick={() => { setWindowStart(s); setWindowEnd(e); }}>{label}</button>
+              ))}
+              <button class="min-h-11 px-3 border rounded-full" disabled={records.length === 0} onClick={fitLogs}>
+                Fit Logs
+              </button>
+            </div>
           </div>
         </section>
         {notices.map((n) => <p key={n} role="alert">{n}</p>)}
-        <section class="grid grid-cols-3 gap-3 my-4 text-center">
-          <div class="border p-3"><div>Total Test Duration</div><strong>{formatDuration(stats.totalSeconds)}</strong></div>
-          <div class="border p-3"><div>Overall Span</div><strong>{formatDuration(stats.spanSeconds)}</strong></div>
-          <div class="border p-3"><div>Float / Gap Time</div><strong>{formatDuration(stats.floatSeconds)}</strong></div>
+        <section class="grid grid-cols-2 md:grid-cols-4 gap-3 my-3 text-center">
+          <div class="border p-3"><div>Files Loaded</div><strong>{records.length}</strong>
+            {notices.length > 0 && <div class="text-sm">{notices.length} notice(s)</div>}</div>
+          <div class="border p-3"><div>Total Test Time</div>
+            <strong class="font-mono">{formatDuration(stats.totalSeconds)}</strong>
+            <div class="text-sm">{(stats.totalSeconds / 3600).toFixed(2)} h</div></div>
+          <div class="border p-3"><div>Overall Span</div>
+            <strong class="font-mono">{formatDuration(stats.spanSeconds)}</strong>
+            {records.length > 0 && (
+              <div class="text-sm font-mono">{formatClock24h(minStart)} → {formatClock24h(minStart + spanMs)}</div>
+            )}</div>
+          <div class="border p-3"><div>Float Time</div>
+            <strong class={`font-mono ${(windowFloat ?? 0) < 0 ? "text-red-600" : ""}`}>
+              {formatDuration(windowFloat ?? stats.floatSeconds)}
+            </strong>
+            {(windowFloat ?? 0) < 0 && <div class="text-sm text-red-600">Overrun</div>}</div>
         </section>
-        <div class="overflow-x-auto">
-          <table class="w-full">
-            <thead><tr><th class="text-left">File</th><th class="text-left">Start</th><th class="text-left">End</th><th class="text-left">Duration</th><th class="text-left">Method</th></tr></thead>
-            <tbody>
-              {records.map((r) => (
-                <tr key={`${r.fileName}-${r.startMs}`} onClick={() => setSelected(r)} class="cursor-pointer">
-                  <td>{r.fileName}</td>
-                  <td>{new Date(r.startMs).toLocaleString()}</td>
-                  <td>{new Date(r.endMs).toLocaleString()}</td>
-                  <td>{formatDuration((r.endMs - r.startMs) / 1000)}</td>
-                  <td>{r.method}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <section class="my-6 overflow-x-auto" aria-label="Timeline">
-          <svg viewBox={`0 0 720 ${records.length * 36 + 30}`} class="min-w-[560px] w-full" role="img">
+        <section class="border p-3 my-3 overflow-x-auto" aria-label="Timeline">
+          <svg viewBox={`0 0 720 ${records.length * 36 + 44}`} class="min-w-[560px] w-full" role="img">
+            {ticks.map((t) => {
+              const x = 180 + ((t - minStart) / spanMs) * 520;
+              const midnight = new Date(t).getHours() === 0 && new Date(t).getMinutes() === 0;
+              return (
+                <g key={t}>
+                  <line x1={x} y1="18" x2={x} y2={records.length * 36 + 24}
+                    stroke="currentColor" strokeOpacity={midnight ? 0.7 : 0.2} />
+                  <text x={x} y="12" fill="currentColor" fontSize="10" textAnchor="middle">
+                    {formatClock24h(t)}
+                  </text>
+                </g>
+              );
+            })}
             {records.map((r, i) => {
               const x = 180 + ((r.startMs - minStart) / spanMs) * 520;
               const width = Math.max(((r.endMs - r.startMs) / spanMs) * 520, 2);
               return (
                 <g key={`${r.fileName}-${r.startMs}`} onClick={() => setSelected(r)} class="cursor-pointer">
-                  <text x="0" y={i * 36 + 22} fill="currentColor" fontSize="11">{r.fileName}</text>
-                  <rect x={x} y={i * 36 + 8} width={width} height="20" rx="3" fill="#B8332A" />
+                  <text x="0" y={i * 36 + 40} fill="currentColor" fontSize="11">
+                    {i + 1}. {r.fileName.slice(0, 24)}
+                  </text>
+                  <rect x={x} y={i * 36 + 26} width={width} height="20" rx="3" fill="#B8332A"
+                    stroke={selected === r ? "currentColor" : "none"} strokeWidth="2" />
                 </g>
               );
             })}
           </svg>
+          {selected && (
+            <div class="border-t pt-2" aria-live="polite">
+              <strong>{selected.fileName}</strong>
+              <p class="font-mono">{format24h(selected.startMs)} → {format24h(selected.endMs)}</p>
+              <p>Duration: {formatDuration((selected.endMs - selected.startMs) / 1000)} · {selected.method}</p>
+              {selected.comments && <p>{selected.comments}</p>}
+            </div>
+          )}
         </section>
-        {selected && (
-          <section class="border p-4" aria-live="polite">
-            <strong>{selected.fileName}</strong>
-            <p>{new Date(selected.startMs).toLocaleString()} → {new Date(selected.endMs).toLocaleString()}</p>
-            <p>Duration: {formatDuration((selected.endMs - selected.startMs) / 1000)} · {selected.method}</p>
-            {selected.comments && <p>{selected.comments}</p>}
-          </section>
-        )}
+        <section class="hidden md:block overflow-x-auto">
+          <table class="w-full">
+            <thead><tr>
+              <th class="text-left">#</th><th class="text-left">File</th>
+              <th class="text-left">Start</th><th class="text-left">End</th>
+              <th class="text-right">Duration</th><th class="text-left">Method</th><th></th>
+            </tr></thead>
+            <tbody>
+              {records.map((r, i) => (
+                <tr key={`${r.fileName}-${r.startMs}`} onClick={() => setSelected(r)} class="cursor-pointer">
+                  <td>{i + 1}</td>
+                  <td title={r.fileName}>{r.fileName.slice(0, 32)}</td>
+                  <td class="font-mono">{format24h(r.startMs)}</td>
+                  <td class="font-mono">{format24h(r.endMs)}</td>
+                  <td class="text-right font-mono">{formatDuration((r.endMs - r.startMs) / 1000)}</td>
+                  <td>{r.method}</td>
+                  <td><button class="min-h-11 px-2 border" aria-label={`Remove ${r.fileName}`}
+                    onClick={(e) => { e.stopPropagation(); setRecords(records.filter((x) => x !== r)); }}>×</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+        <section class="md:hidden grid gap-2">
+          {records.map((r, i) => (
+            <article key={`${r.fileName}-${r.startMs}`} class="border p-3" onClick={() => setSelected(r)}>
+              <strong>{i + 1}. {r.fileName}</strong>
+              <p class="font-mono">{format24h(r.startMs)} → {format24h(r.endMs)}</p>
+              <p>Duration: {formatDuration((r.endMs - r.startMs) / 1000)}</p>
+              <p class="text-sm">{r.method}</p>
+            </article>
+          ))}
+        </section>
       </main>
     </div>
   );

@@ -67,3 +67,22 @@ describe("A1 measurement log parsing", () => {
     expect(batchStats(overlapping).hasOverlap).toBe(true);
   });
 });
+
+import { format24h, parse24h } from "./schedule";
+
+describe("24-hour clock handling", () => {
+  it("parses HH:MM, HH:MM:SS, and HHMM identically", () => {
+    expect(parse24h("08:30")).toBe(30600);
+    expect(parse24h("08:30:00")).toBe(30600);
+    expect(parse24h("0830")).toBe(30600);
+  });
+  it("rejects out-of-range values", () => {
+    expect(parse24h("25:00")).toBeNull();
+    expect(parse24h("12:60")).toBeNull();
+  });
+  it("formats without AM/PM", () => {
+    const text = format24h(new Date(2026, 5, 26, 13, 5, 9).getTime());
+    expect(text).toBe("2026/06/26 13:05:09");
+    expect(text).not.toMatch(/AM|PM/);
+  });
+});

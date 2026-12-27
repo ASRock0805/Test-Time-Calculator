@@ -254,3 +254,38 @@ export function dedupeRecords(records: MeasurementRecord[]): { records: Measurem
   }
   return { records: unique, duplicates };
 }
+
+/**
+ * Parse a 24-hour clock input in HH:MM, HH:MM:SS, or HHMM form.
+ * @param value - User input.
+ * @returns Seconds after midnight, or null when invalid.
+ */
+export function parse24h(value: string): number | null {
+  const trimmed = value.trim();
+  if (/^\d{4}$/.test(trimmed)) return parseClock(trimmed);
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (!match) return null;
+  return parseClock(`${match[1]}:${match[2]}:${match[3] ?? "00"}`);
+}
+
+/**
+ * Format epoch milliseconds as YYYY/MM/DD HH:MM:SS (24-hour, locale-free).
+ * @param ms - Epoch milliseconds.
+ * @returns Zero-padded timestamp.
+ */
+export function format24h(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/**
+ * Format epoch milliseconds as HH:MM (24-hour, locale-free).
+ * @param ms - Epoch milliseconds.
+ * @returns Zero-padded clock.
+ */
+export function formatClock24h(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
