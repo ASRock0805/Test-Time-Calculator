@@ -144,3 +144,21 @@ describe("shift anchoring and timeline range", () => {
     expect(isOutsideShift(logs[0], night)).toBe(false);
   });
 });
+
+import { chooseTickStep, packLanes } from "./schedule";
+
+describe("lane packing and tick spacing", () => {
+  it("non-overlapping records share lane 0; overlaps spill", () => {
+    const lanes = packLanes([
+      rec("2026-06-26T01:00:00", "2026-06-26T02:00:00"),
+      rec("2026-06-26T02:00:00", "2026-06-26T03:00:00"),
+      rec("2026-06-26T02:30:00", "2026-06-26T03:30:00"),
+    ]);
+    expect(lanes).toEqual([0, 0, 1]);
+  });
+  it("tick step keeps at least 80px spacing", () => {
+    expect(chooseTickStep(7.5 * 3600, 680)).toBe(3600);
+    expect(chooseTickStep(12 * 3600, 680)).toBe(7200);
+    expect(chooseTickStep(3600, 680)).toBe(900);
+  });
+});

@@ -387,3 +387,32 @@ export function timelineRange(
 export function isOutsideShift(record: MeasurementRecord, shift: [number, number] | null): boolean {
   return shift !== null && (record.startMs < shift[0] || record.endMs > shift[1]);
 }
+
+/**
+ * Greedy interval lane packing: non-overlapping records share lane 0;
+ * a record moves to the next lane only when it overlaps that lane's last end.
+ * @param records - Records sorted by start time.
+ * @returns Lane index per record, aligned with the input order.
+ */
+export function packLanes(records: MeasurementRecord[]): number[] {
+  const laneEnds: number[] = [];
+  return records.map((record) => {
+    const lane = laneEnds.findIndex((end) => record.startMs >= end);
+    if (lane === -1) { laneEnds.push(record.endMs); return laneEnds.length - 1; }
+    laneEnds[lane] = record.endMs;
+    return lane;
+  });
+}
+
+/**
+ * Choose a tidy tick step keeping adjacent ticks at least 80 px apart.
+ * @param spanSeconds - Visible span in seconds.
+ * @param widthPx - Canvas width in pixels.
+ * @returns Step in seconds from 15m/30m/1h/2h/3h/4h.
+ */
+export function chooseTickStep(spanSeconds: number, widthPx: number): number {
+  for (const step of [900, 1800, 3600, 7200, 10800, 14400]) {
+    if ((step / Math.max(spanSeconds, 1)) * widthPx >= 80) return step;
+  }
+  return 14400;
+}
