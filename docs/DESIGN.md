@@ -1,71 +1,65 @@
-# Design Document — Test-Time-Calculator
+# Design Document: Test-Time-Calculator
 
-## 1. Purpose and Scope
+## 1. Purpose
 
-The tool reduces manual bookkeeping of laboratory test duration by
-extracting labeled timestamps from log files and aggregating them into
-a reproducible CSV summary.
+Aggregate RF/OTA measurement-log durations and quantify float time
+against a shift window. The Python CLI is the reference implementation;
+the Web Interface reproduces its arithmetic exactly (parity core) and
+adds interactive shift/timeline analysis.
 
-## 2. Processing Pipeline
+## 2. Architecture
 
 ```mermaid
 flowchart LR
-  Logs[Test log files] --> Read[read_file]
-  Read --> Extract[extract_time<br/>regex label match]
-  Extract --> Aggregate[calculate_total_test_time]
-  Aggregate --> Float[calculate_float_time]
-  Float --> Export[export_to_spreadsheet<br/>CSV]
+    A["Batch RFC-4180 A1 Parser"] --> B["Parity Core (Python-equivalent)"]
+    B --> C["anchorShiftToLogs (date anchoring)"]
+    C --> D["Greedy Interval Lane Packing"]
+    D --> E["Anti-Squish 3-Track HTML Timeline"]
 ```
 
-## 3. Sequence
+The earlier fixed-`viewBox` SVG Gantt was retired: scaled text collided
+at narrow widths. The current timeline is HTML/CSS percentage
+positioning (`left: X%; width: W%`) on a `min-width: 680px` scroll
+canvas with three vertical tracks — shift boundary labels (26 px),
+24-hour ticks (24 px, step chosen for at least 80 px spacing), and
+lane-packed run bars over a shaded shift band.
 
-```mermaid
-sequenceDiagram
-  participant U as Operator
-  participant C as Calculator
-  participant F as Log files
-  U->>C: Provide folder path
-  loop Each log file
-    C->>F: read_file (utf-8, errors=replace)
-    C->>C: extract_test_times (regex)
-  end
-  C->>C: total = sum of durations
-  C->>C: float = completion - start - total
-  C-->>U: CSV summary
-```
+## 3. Core Modules (`web/src/core/schedule.ts`)
+
+- `parseMeasurementFile`: RFC-4180 quoted `A1` cell parser tolerant of
+  mixed `\r\r\n` / `\r\n` / `\n`; measurement matrix rows are ignored.
+- `batchStats` / `dedupeRecords`: total, span, float, overlap flag,
+  duplicate suppression, start-time ordering.
+- `parse24h` / `format24h`: locale-free strict 24-hour handling
+  (`HH:MM`, `HH:MM:SS`, `HHMM`); no AM/PM output path exists.
+- `SHIFT_PRESETS` / `matchShift`: five practical shifts; unmatched
+  windows report `Custom / Overtime`.
+- `anchorShiftToLogs`: scores candidate anchors D-1/D/D+1 by total
+  overlap with loaded logs (ties and zero overlap fall back to D), so
+  after-midnight logs align to the previous evening shift.
+- `timelineRange`: `Shift View` unions shift and logs; `Logs Only`
+  fits the log span.
+- `packLanes`: greedy interval lane packing; only truly overlapping
+  runs leave lane 0.
+- `chooseTickStep`: smallest tidy step (15m–4h) keeping ticks at
+  least 80 px apart.
 
 ## 4. Formulas
 
-Total test time is the sum of per-file durations:
+$$\Delta t_i = t_{\text{end},i} - t_{\text{start},i}, \qquad
+T_{\text{total}} = \sum_i \Delta t_i, \qquad
+T_{\text{float}} = T_{\text{shift}} - T_{\text{total}}, \qquad
+U = \frac{T_{\text{total}}}{T_{\text{shift}}} \times 100\%$$
 
-$$T_{total} = \sum_i (t_{end,i} - t_{start,i})$$
+Overnight windows add one day to the end clock, matching the Python CLI.
 
-Float (idle) time is the wall-clock span not occupied by testing:
+## 5. Verification and Compatibility
 
-$$T_{float} = (t_{completion} - t_{start}) - T_{total}$$
-
-## 5. Boundary Conditions and Known Limitations
-
-- Files are decoded as UTF-8 with replacement on error; malformed
-  timestamps yield `None` and are excluded from aggregation.
-- Timestamp recognition depends on the label patterns defined in
-  `extract_time`; logs with different labels require pattern updates.
-- Cross-midnight sessions are handled by full `datetime` arithmetic,
-  not time-of-day subtraction.
-
-## Web Interface Architecture and Dual-Engine Equivalence
-
-```mermaid
-flowchart LR
-  CSV["CSV Import"] --> Core["TypeScript Core (web/src/core)"]
-  Table["Editable Task Table"] --> Core
-  Core --> Stats["Total / Span / Float Statistics"]
-  Core --> Gantt["SVG Gantt Chart"]
-  Core --> Export["CSV Export"]
-```
-
-The TypeScript core reproduces the Python formulas exactly: total time
-is the sum of task intervals and float time is the work window minus
-total, including HHMM parsing and next-day rollover. Vitest cases assert
-identical numeric results for regular, back-to-back, and boundary
-schedules.
+- Vitest 19/19: parser edge cases, parity batch (9,962 s), 24-hour
+  parsing/formatting, shift roster, anchoring, lane packing, tick
+  spacing.
+- Playwright geometry checks (1280×800, 390×844): zero horizontal page
+  overflow, zero overlap among shift controls, boundary labels, and
+  ticks; shift band width changes across presets.
+- `favicon.ico` plus SVG/PNG icons with `?v=2` cache-busting for
+  browsers that ignore SVG favicons; zero external CDN or trackers.
