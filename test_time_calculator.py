@@ -1,3 +1,11 @@
+"""Test-time calculator for laboratory test logs.
+
+Parses timestamped test log files, extracts start and completion times
+with regular expressions, aggregates total and float (idle) time, and
+exports a CSV summary. All parsing rules are defined by the label
+patterns in ``extract_time`` and ``extract_test_times``.
+"""
+
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
