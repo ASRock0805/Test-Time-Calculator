@@ -75,8 +75,8 @@ export function scheduleStats(tasks: Task[]): ScheduleStats {
  * @returns Float seconds, or null for invalid input.
  */
 export function floatTime(totalSeconds: number, completion: string, start: string): number | null {
-  const completionSeconds = parseClock(completion);
-  const startSeconds = parseClock(start);
+  const completionSeconds = parse24h(completion);
+  const startSeconds = parse24h(start);
   if (completionSeconds === null || startSeconds === null) return null;
   const window = completionSeconds >= startSeconds
     ? completionSeconds - startSeconds
@@ -288,4 +288,38 @@ export function formatClock24h(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Practical shift preset for the work window. */
+export interface ShiftPreset {
+  /** Display name. */
+  name: string;
+  /** Start clock HH:MM. */
+  start: string;
+  /** End clock HH:MM. */
+  end: string;
+  /** Group label. */
+  group: "Weekday" | "Holiday";
+}
+
+/** Five practical shift presets; selection never filters loaded files. */
+export const SHIFT_PRESETS: ShiftPreset[] = [
+  { name: "Morning Shift", start: "09:00", end: "18:00", group: "Weekday" },
+  { name: "Evening Shift", start: "17:30", end: "02:00", group: "Weekday" },
+  { name: "Night Shift", start: "01:30", end: "09:00", group: "Weekday" },
+  { name: "Morning Holiday Shift", start: "09:00", end: "21:00", group: "Holiday" },
+  { name: "Night Holiday Shift", start: "21:00", end: "09:00", group: "Holiday" },
+];
+
+/**
+ * Match a work window against the shift presets.
+ * @param start - Window start input.
+ * @param end - Window end input.
+ * @returns Matching preset, or null for Custom / Overtime.
+ */
+export function matchShift(start: string, end: string): ShiftPreset | null {
+  const s = parse24h(start);
+  const e = parse24h(end);
+  if (s === null || e === null) return null;
+  return SHIFT_PRESETS.find((p) => parse24h(p.start) === s && parse24h(p.end) === e) ?? null;
 }

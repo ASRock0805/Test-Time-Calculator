@@ -3,7 +3,7 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import {
   batchStats, dedupeRecords, floatTime, format24h, formatClock24h,
-  formatDuration, parse24h, parseMeasurementFile,
+  formatDuration, matchShift, parse24h, parseMeasurementFile, SHIFT_PRESETS,
 } from "./core/schedule";
 import type { MeasurementRecord } from "./core/schedule";
 import "./styles.css";
@@ -23,11 +23,7 @@ function sampleFiles(): { name: string; text: string }[] {
   }));
 }
 
-const PRESETS: [string, string, string][] = [
-  ["08:30–17:30", "08:30", "17:30"],
-  ["16:00–00:30", "16:00", "00:30"],
-  ["22:00–06:30", "22:00", "06:30"],
-];
+
 
 /** Root analyzer component. */
 function App() {
@@ -181,10 +177,23 @@ function App() {
             </div>
             {(startSec === null || endSec === null) && <p role="alert">Use HH:MM, HH:MM:SS, or HHMM (00–23).</p>}
             <div class="flex flex-wrap gap-2 mt-2">
-              {PRESETS.map(([label, s, e]) => (
-                <button key={label} class="min-h-11 px-3 border rounded-full"
-                  onClick={() => { setWindowStart(s); setWindowEnd(e); }}>{label}</button>
+              {["Weekday", "Holiday"].map((group) => (
+                <span key={group} class="inline-flex flex-wrap items-center gap-2">
+                  <span class="text-sm">{group}</span>
+                  {SHIFT_PRESETS.filter((preset) => preset.group === group).map((preset) => (
+                    <button key={preset.name} class="min-h-11 px-3 border rounded-full"
+                      aria-pressed={matchShift(windowStart, windowEnd)?.name === preset.name}
+                      style={matchShift(windowStart, windowEnd)?.name === preset.name
+                        ? { background: "#B8332A", color: "#FAF7F2" } : undefined}
+                      onClick={() => { setWindowStart(preset.start); setWindowEnd(preset.end); }}>
+                      {preset.name} {preset.start}–{preset.end}
+                    </button>
+                  ))}
+                </span>
               ))}
+              {matchShift(windowStart, windowEnd) === null && (
+                <span class="border px-2 py-1 text-sm">Custom / Overtime</span>
+              )}
               <button class="min-h-11 px-3 border rounded-full" disabled={records.length === 0} onClick={fitLogs}>
                 Fit Logs
               </button>
@@ -242,7 +251,7 @@ function App() {
             <div class="border-t pt-2" aria-live="polite">
               <strong>{selected.fileName}</strong>
               <p class="font-mono">{format24h(selected.startMs)} → {format24h(selected.endMs)}</p>
-              <p>Duration: {formatDuration((selected.endMs - selected.startMs) / 1000)} · {selected.method}</p>
+              <p>Duration: {formatDuration((selected.endMs - selected.startMs) / 1000)}</p>
               {selected.comments && <p>{selected.comments}</p>}
             </div>
           )}
@@ -252,17 +261,17 @@ function App() {
             <thead><tr>
               <th class="text-left">#</th><th class="text-left">File</th>
               <th class="text-left">Start</th><th class="text-left">End</th>
-              <th class="text-right">Duration</th><th class="text-left">Method</th><th></th>
+              <th class="text-right">Duration</th><th></th>
             </tr></thead>
             <tbody>
               {records.map((r, i) => (
                 <tr key={`${r.fileName}-${r.startMs}`} onClick={() => setSelected(r)} class="cursor-pointer">
                   <td>{i + 1}</td>
-                  <td title={r.fileName}>{r.fileName.slice(0, 32)}</td>
+                  <td title={r.fileName} class="max-w-0 truncate">{r.fileName}</td>
                   <td class="font-mono">{format24h(r.startMs)}</td>
                   <td class="font-mono">{format24h(r.endMs)}</td>
                   <td class="text-right font-mono">{formatDuration((r.endMs - r.startMs) / 1000)}</td>
-                  <td>{r.method}</td>
+                  
                   <td><button class="min-h-11 px-2 border" aria-label={`Remove ${r.fileName}`}
                     onClick={(e) => { e.stopPropagation(); setRecords(records.filter((x) => x !== r)); }}>×</button></td>
                 </tr>
@@ -273,10 +282,10 @@ function App() {
         <section class="md:hidden grid gap-2">
           {records.map((r, i) => (
             <article key={`${r.fileName}-${r.startMs}`} class="border p-3" onClick={() => setSelected(r)}>
-              <strong>{i + 1}. {r.fileName}</strong>
+              <strong class="block truncate" title={r.fileName}>#{String(i + 1).padStart(2, "0")} {r.fileName}</strong>
               <p class="font-mono">{format24h(r.startMs)} → {format24h(r.endMs)}</p>
               <p>Duration: {formatDuration((r.endMs - r.startMs) / 1000)}</p>
-              <p class="text-sm">{r.method}</p>
+              
             </article>
           ))}
         </section>

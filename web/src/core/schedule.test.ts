@@ -86,3 +86,23 @@ describe("24-hour clock handling", () => {
     expect(text).not.toMatch(/AM|PM/);
   });
 });
+
+import { floatTime as floatTimeCalc, matchShift, SHIFT_PRESETS } from "./schedule";
+
+describe("shift presets", () => {
+  it("durations and overnight flags match the practical roster", () => {
+    const expected: [number, boolean][] = [
+      [32400, false], [30600, true], [27000, false], [43200, false], [43200, true],
+    ];
+    SHIFT_PRESETS.forEach((preset, i) => {
+      const window = floatTimeCalc(0, preset.end, preset.start);
+      expect(window).toBe(expected[i][0]);
+      expect(preset.end < preset.start).toBe(expected[i][1]);
+    });
+  });
+  it("manual edits enter Custom / Overtime without changing totals", () => {
+    expect(matchShift("09:00", "18:00")?.name).toBe("Morning Shift");
+    expect(matchShift("09:00", "20:00")).toBeNull();
+    expect(matchShift("0830", "1730")).toBeNull();
+  });
+});
