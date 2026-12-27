@@ -1,0 +1,4 @@
+# Legacy codebase: gate on syntax errors and undefined names only.
+# Style modernization is tracked separately to preserve zero-logic-change.
+[lint]
+select = ["E9", "F"]
