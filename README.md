@@ -1,6 +1,6 @@
 # Test-Time-Calculator
 
-Live Demo (v2 interactive schedule tool): https://asrock0805.github.io/Test-Time-Calculator/
+Live Demo (Web Interface): https://asrock0805.github.io/Test-Time-Calculator/
 
 ## Overview
 
@@ -33,9 +33,9 @@ and boundary conditions.
 
 MIT License. Copyright (c) 2026 Yi-Xuan (Starke) Wang.
 
-## v1 vs. v2
+## Python CLI vs. Web Interface
 
-| Aspect | v1 (Python CLI) | v2 (Web) |
+| Aspect | Python CLI | Web Interface |
 |---|---|---|
 | Runtime | Python, CSV log folders | Browser, static page |
 | Input | Timestamped log CSV files | Editable table, CSV import/export |

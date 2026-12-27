@@ -53,7 +53,7 @@ $$T_{float} = (t_{completion} - t_{start}) - T_{total}$$
 - Cross-midnight sessions are handled by full `datetime` arithmetic,
   not time-of-day subtraction.
 
-## v2 Web Architecture and Dual-Engine Equivalence
+## Web Interface Architecture and Dual-Engine Equivalence
 
 ```mermaid
 flowchart LR

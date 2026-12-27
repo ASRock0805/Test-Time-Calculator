@@ -34,3 +34,36 @@ describe("schedule equivalence with Python v1", () => {
     expect(parseCsv(exportCsv(tasks))).toEqual(tasks);
   });
 });
+
+import { batchStats, dedupeRecords, parseMeasurementFile } from "./schedule";
+import type { MeasurementRecord } from "./schedule";
+
+const SAMPLE_A1 = `"File Name:        2026.06.26.02.36.17.raw\r\r\nTest Method:      Two-Axis Dual-Polarization Sensitivity Pattern Measurement\r\nTest Start Time:  2026/06/26 01:50:15\r\r\nTest End Time:    2026/06/26 02:36:17\r\nComments:\r\n_TIS_FS_NR_CA_n2+n77_20MHz_Sample_R1\r\nPost-Processing Duration (msec):  49.0001868456602\r\n"\r\nPolarization,,,,,,,,,\r\nTheta,Theta Angle,0,30,60,90,120,150,180,\r\n`;
+
+describe("A1 measurement log parsing", () => {
+  it("parses multiline A1 with mixed line endings; duration equals 2762 s", () => {
+    const record = parseMeasurementFile("sample.csv", SAMPLE_A1) as MeasurementRecord;
+    expect(record.method).toContain("Sensitivity Pattern");
+    expect(record.comments).toContain("Sample_R1");
+    expect((record.endMs - record.startMs) / 1000).toBe(2762);
+  });
+  it("reports invalid files without throwing", () => {
+    expect(parseMeasurementFile("bad.csv", "no timestamps")).toContain("Test Start Time");
+  });
+  it("batch stats: total, span, float, overlap, dedupe, cross-day", () => {
+    const mk = (name: string, start: string, end: string) =>
+      parseMeasurementFile(name, `"File Name: ${name}\nTest Start Time: ${start}\nTest End Time: ${end}\n"`) as MeasurementRecord;
+    const records = [
+      mk("a.raw", "2026/06/26 23:30:00", "2026/06/27 00:30:00"),
+      mk("b.raw", "2026/06/27 01:00:00", "2026/06/27 02:00:00"),
+      mk("a.raw", "2026/06/26 23:30:00", "2026/06/27 00:30:00"),
+    ];
+    const { records: unique, duplicates } = dedupeRecords(records);
+    expect(duplicates).toBe(1);
+    expect(batchStats(unique)).toEqual({
+      totalSeconds: 7200, spanSeconds: 9000, floatSeconds: 1800, hasOverlap: false,
+    });
+    const overlapping = [mk("c.raw", "2026/06/27 01:30:00", "2026/06/27 02:30:00"), ...unique];
+    expect(batchStats(overlapping).hasOverlap).toBe(true);
+  });
+});

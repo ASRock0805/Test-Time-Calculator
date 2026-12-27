@@ -134,3 +134,123 @@ export function exportCsv(tasks: Task[]): string {
   const quote = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
   return ["name,start,end", ...tasks.map((t) => [quote(t.name), t.start, t.end].join(","))].join("\n") + "\n";
 }
+
+/** One measurement record parsed from a log file A1 metadata cell. */
+export interface MeasurementRecord {
+  /** Source file name. */
+  fileName: string;
+  /** Test method label. */
+  method: string;
+  /** Start timestamp (epoch ms, local). */
+  startMs: number;
+  /** End timestamp (epoch ms, local). */
+  endMs: number;
+  /** Optional comment line. */
+  comments: string;
+}
+
+/**
+ * Extract the first RFC 4180 quoted cell (A1), tolerating mixed
+ * CR-CR-LF, CRLF, and LF line endings inside the quoted field.
+ * @param text - Full CSV document text.
+ * @returns A1 cell content, or the raw text when unquoted.
+ */
+export function extractA1(text: string): string {
+  const trimmed = text.replace(/^\uFEFF/, "");
+  if (!trimmed.startsWith('"')) return trimmed;
+  let cell = "";
+  for (let i = 1; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === '"') {
+      if (trimmed[i + 1] === '"') { cell += '"'; i++; }
+      else return cell;
+    } else cell += ch;
+  }
+  return cell;
+}
+
+/**
+ * Parse a `YYYY/MM/DD HH:MM:SS` timestamp (dash separators accepted).
+ * @param value - Timestamp string.
+ * @returns Epoch milliseconds, or null.
+ */
+export function parseTimestamp(value: string): number | null {
+  const match = /(\d{4})[/-](\d{2})[/-](\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(value);
+  if (!match) return null;
+  const [, y, mo, d, h, mi, s] = match.map(Number);
+  return new Date(y, mo - 1, d, h, mi, s).getTime();
+}
+
+/**
+ * Parse one measurement log file exactly as the Python CLI does:
+ * regex extraction of Test Start/End Time from the file content.
+ * @param fileName - Source file name for reporting.
+ * @param text - File content.
+ * @returns Record, or an error message string.
+ */
+export function parseMeasurementFile(fileName: string, text: string): MeasurementRecord | string {
+  const cell = extractA1(text);
+  const field = (label: string) => {
+    const match = new RegExp(`${label}:\\s*(.+)`).exec(cell);
+    return match ? match[1].trim() : "";
+  };
+  const startMs = parseTimestamp(field("Test Start Time"));
+  const endMs = parseTimestamp(field("Test End Time"));
+  if (startMs === null) return "Missing or invalid Test Start Time";
+  if (endMs === null) return "Missing or invalid Test End Time";
+  const commentsMatch = /Comments:\s*\r?\n([^\r\n]*)/.exec(cell);
+  return {
+    fileName: field("File Name") || fileName,
+    method: field("Test Method"),
+    startMs,
+    endMs,
+    comments: commentsMatch ? commentsMatch[1].trim() : "",
+  };
+}
+
+/** Batch statistics over measurement records, in seconds. */
+export interface BatchStats {
+  /** Sum of individual durations (Python total_test_time). */
+  totalSeconds: number;
+  /** Latest end minus earliest start. */
+  spanSeconds: number;
+  /** Span minus total; negative indicates overlapping intervals. */
+  floatSeconds: number;
+  /** Whether any intervals overlap. */
+  hasOverlap: boolean;
+}
+
+/**
+ * Aggregate records with the Python formulas: total is the sum of
+ * per-file (end - start); float is the overall window minus total.
+ * @param records - Measurement records.
+ * @returns Batch statistics.
+ */
+export function batchStats(records: MeasurementRecord[]): BatchStats {
+  if (records.length === 0) return { totalSeconds: 0, spanSeconds: 0, floatSeconds: 0, hasOverlap: false };
+  const sorted = [...records].sort((a, b) => a.startMs - b.startMs);
+  const totalSeconds = sorted.reduce((sum, r) => sum + (r.endMs - r.startMs) / 1000, 0);
+  const spanSeconds = (Math.max(...sorted.map((r) => r.endMs)) - sorted[0].startMs) / 1000;
+  let hasOverlap = false;
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].startMs < sorted[i - 1].endMs) hasOverlap = true;
+  }
+  return { totalSeconds, spanSeconds, floatSeconds: spanSeconds - totalSeconds, hasOverlap };
+}
+
+/**
+ * Deduplicate records by file name plus start timestamp.
+ * @param records - Candidate records.
+ * @returns Unique records sorted by start time, with duplicate count.
+ */
+export function dedupeRecords(records: MeasurementRecord[]): { records: MeasurementRecord[]; duplicates: number } {
+  const seen = new Set<string>();
+  const unique: MeasurementRecord[] = [];
+  let duplicates = 0;
+  for (const record of [...records].sort((a, b) => a.startMs - b.startMs)) {
+    const key = `${record.fileName}|${record.startMs}`;
+    if (seen.has(key)) duplicates++;
+    else { seen.add(key); unique.push(record); }
+  }
+  return { records: unique, duplicates };
+}
