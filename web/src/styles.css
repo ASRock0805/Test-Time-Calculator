@@ -1,0 +1,6 @@
+@import "tailwindcss";
+html, body { overflow-x: clip; }
+body { background: #FAF7F2; color: #211F1C; }
+.dark { background: #14161A; color: #EAE6DF; min-height: 100vh; }
+.dark select, .dark input { background: #1E2126; color: #EAE6DF; }
+button:disabled { opacity: .45; }

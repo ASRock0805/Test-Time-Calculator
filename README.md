@@ -1,5 +1,7 @@
 # Test-Time-Calculator
 
+Live Demo (v2 interactive schedule tool): https://asrock0805.github.io/Test-Time-Calculator/
+
 ## Overview
 
 A command-line utility that parses timestamped laboratory test logs,
@@ -30,3 +32,14 @@ and boundary conditions.
 ## License
 
 MIT License. Copyright (c) 2026 Yi-Xuan (Starke) Wang.
+
+## v1 vs. v2
+
+| Aspect | v1 (Python CLI) | v2 (Web) |
+|---|---|---|
+| Runtime | Python, CSV log folders | Browser, static page |
+| Input | Timestamped log CSV files | Editable table, CSV import/export |
+| Output | CSV summary, float time | Live stats, SVG Gantt chart |
+| Equivalence | Reference implementation | Vitest-verified identical formulas |
+
+Build with `cd web && npm install --legacy-peer-deps && npm run build`.

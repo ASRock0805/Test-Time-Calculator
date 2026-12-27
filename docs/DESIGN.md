@@ -52,3 +52,20 @@ $$T_{float} = (t_{completion} - t_{start}) - T_{total}$$
   `extract_time`; logs with different labels require pattern updates.
 - Cross-midnight sessions are handled by full `datetime` arithmetic,
   not time-of-day subtraction.
+
+## v2 Web Architecture and Dual-Engine Equivalence
+
+```mermaid
+flowchart LR
+  CSV["CSV Import"] --> Core["TypeScript Core (web/src/core)"]
+  Table["Editable Task Table"] --> Core
+  Core --> Stats["Total / Span / Float Statistics"]
+  Core --> Gantt["SVG Gantt Chart"]
+  Core --> Export["CSV Export"]
+```
+
+The TypeScript core reproduces the Python formulas exactly: total time
+is the sum of task intervals and float time is the work window minus
+total, including HHMM parsing and next-day rollover. Vitest cases assert
+identical numeric results for regular, back-to-back, and boundary
+schedules.
