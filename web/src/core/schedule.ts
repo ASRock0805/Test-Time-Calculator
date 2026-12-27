@@ -323,3 +323,67 @@ export function matchShift(start: string, end: string): ShiftPreset | null {
   if (s === null || e === null) return null;
   return SHIFT_PRESETS.find((p) => parse24h(p.start) === s && parse24h(p.end) === e) ?? null;
 }
+
+/**
+ * Anchor a daily shift window to the dates of loaded logs.
+ * Candidates D-1, D, and D+1 (D = date of the earliest log) are scored by
+ * total overlap seconds with the logs; ties prefer D, and zero overlap
+ * everywhere also falls back to D.
+ * @param startInput - Shift start clock (HH:MM / HH:MM:SS / HHMM).
+ * @param endInput - Shift end clock; earlier than start means overnight.
+ * @param records - Loaded measurement records.
+ * @returns Absolute [shiftStartMs, shiftEndMs], or null on invalid input.
+ */
+export function anchorShiftToLogs(
+  startInput: string, endInput: string, records: MeasurementRecord[],
+): [number, number] | null {
+  const startSec = parse24h(startInput);
+  const endSec = parse24h(endInput);
+  if (startSec === null || endSec === null) return null;
+  const durationMs = ((endSec < startSec ? endSec + 86400 : endSec) - startSec) * 1000;
+  const base = records.length
+    ? new Date(Math.min(...records.map((r) => r.startMs)))
+    : new Date();
+  base.setHours(0, 0, 0, 0);
+  let best: [number, number] | null = null;
+  let bestOverlap = -1;
+  for (const offsetDays of [0, -1, 1]) {
+    const startMs = base.getTime() + offsetDays * 86400000 + startSec * 1000;
+    const endMs = startMs + durationMs;
+    const overlap = records.reduce(
+      (sum, r) => sum + Math.max(0, Math.min(r.endMs, endMs) - Math.max(r.startMs, startMs)),
+      0,
+    );
+    if (overlap > bestOverlap) { bestOverlap = overlap; best = [startMs, endMs]; }
+  }
+  return best;
+}
+
+/**
+ * Compute the timeline view range.
+ * @param mode - "shift" unions shift and logs; "logs" uses logs only.
+ * @param shift - Anchored [startMs, endMs] or null.
+ * @param records - Loaded records.
+ * @returns [viewStartMs, viewEndMs] with small padding in shift mode.
+ */
+export function timelineRange(
+  mode: "shift" | "logs", shift: [number, number] | null, records: MeasurementRecord[],
+): [number, number] {
+  const logStart = records.length ? Math.min(...records.map((r) => r.startMs)) : 0;
+  const logEnd = records.length ? Math.max(...records.map((r) => r.endMs)) : 3600000;
+  if (mode === "logs" || !shift) return [logStart, Math.max(logEnd, logStart + 60000)];
+  const start = Math.min(shift[0], logStart);
+  const end = Math.max(shift[1], logEnd);
+  const pad = (end - start) * 0.02;
+  return [start - pad, end + pad];
+}
+
+/**
+ * Whether a record extends outside the anchored shift window.
+ * @param record - Measurement record.
+ * @param shift - Anchored [startMs, endMs] or null.
+ * @returns True when any part lies outside.
+ */
+export function isOutsideShift(record: MeasurementRecord, shift: [number, number] | null): boolean {
+  return shift !== null && (record.startMs < shift[0] || record.endMs > shift[1]);
+}

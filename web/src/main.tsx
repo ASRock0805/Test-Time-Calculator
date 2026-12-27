@@ -3,7 +3,7 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import {
   batchStats, dedupeRecords, floatTime, format24h, formatClock24h,
-  formatDuration, matchShift, parse24h, parseMeasurementFile, SHIFT_PRESETS,
+  anchorShiftToLogs, formatDuration, isOutsideShift, matchShift, parse24h, parseMeasurementFile, SHIFT_PRESETS, timelineRange,
 } from "./core/schedule";
 import type { MeasurementRecord } from "./core/schedule";
 import "./styles.css";
@@ -33,6 +33,7 @@ function App() {
   const [dark, setDark] = useState(false);
   const [windowStart, setWindowStart] = useState("08:30");
   const [windowEnd, setWindowEnd] = useState("17:30");
+  const [viewMode, setViewMode] = useState<"shift" | "logs">("shift");
   const stats = batchStats(records);
   const startSec = parse24h(windowStart);
   const endSec = parse24h(windowEnd);
@@ -41,12 +42,14 @@ function App() {
   const windowSeconds = startSec !== null && endSec !== null
     ? (overnight ? endSec + 86400 - startSec : endSec - startSec) : null;
   const minStart = records.length ? Math.min(...records.map((r) => r.startMs)) : 0;
-  const spanMs = Math.max(stats.spanSeconds * 1000, 1);
-  const tickStep = stats.spanSeconds <= 7200 ? 900 : stats.spanSeconds <= 14400 ? 1800
-    : stats.spanSeconds <= 43200 ? 3600 : 7200;
+  const shift = anchorShiftToLogs(windowStart, windowEnd, records);
+  const [viewStart, viewEnd] = timelineRange(viewMode, shift, records);
+  const spanMs = Math.max(viewEnd - viewStart, 1);
+  const tickStep = spanMs / 1000 <= 7200 ? 900 : spanMs / 1000 <= 14400 ? 1800
+    : spanMs / 1000 <= 43200 ? 3600 : 7200;
   const ticks: number[] = [];
-  for (let t = Math.ceil(minStart / (tickStep * 1000)) * tickStep * 1000;
-       t <= minStart + spanMs; t += tickStep * 1000) ticks.push(t);
+  for (let t = Math.ceil(viewStart / (tickStep * 1000)) * tickStep * 1000;
+       t <= viewEnd; t += tickStep * 1000) ticks.push(t);
 
   /** Import files with dedupe and error reporting. */
   async function importFiles(files: { name: string; text: string }[], append: boolean) {
@@ -165,7 +168,16 @@ function App() {
             </div>
           </div>
           <div class="border p-3">
-            <h2 class="text-sm font-semibold">Work Window / Shift (24h)</h2>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-sm font-semibold">Shift Window</h2>
+              <span class="text-sm">Baseline for Float Time &amp; timeline bounds</span>
+              <span class="flex-1" />
+              <span class="border px-2 py-1 text-sm">
+                {matchShift(windowStart, windowEnd)?.name ?? "Custom / Overtime"}
+                {overnight ? " +1d" : ""}
+                {windowSeconds !== null ? ` · ${Math.floor(windowSeconds / 3600)}h ${String(Math.floor((windowSeconds % 3600) / 60)).padStart(2, "0")}m` : ""}
+              </span>
+            </div>
             <div class="flex flex-wrap items-center gap-2 mt-2">
               {clockInput("Start", windowStart, setWindowStart)}
               <span>→</span>
@@ -176,9 +188,16 @@ function App() {
               )}
             </div>
             {(startSec === null || endSec === null) && <p role="alert">Use HH:MM, HH:MM:SS, or HHMM (00–23).</p>}
+            {windowSeconds !== null && (
+              <p class="font-mono text-sm mt-1">
+                {(windowFloat ?? 0) < 0 ? "Overrun " : "Float = Shift "}
+                ({formatDuration(windowSeconds)}) − Total ({formatDuration(stats.totalSeconds)}) = {formatDuration(windowFloat ?? 0)}
+                {" · "}Utilization {windowSeconds ? ((stats.totalSeconds / windowSeconds) * 100).toFixed(1) : "0.0"}%
+              </p>
+            )}
             <div class="flex flex-wrap gap-2 mt-2">
               {["Weekday", "Holiday"].map((group) => (
-                <span key={group} class="inline-flex flex-wrap items-center gap-2">
+                <span key={group} class="block w-full"><span class="text-sm">{group}</span><span class={`grid gap-2 ${group === "Weekday" ? "grid-cols-3" : "grid-cols-2"}`}>
                   <span class="text-sm">{group}</span>
                   {SHIFT_PRESETS.filter((preset) => preset.group === group).map((preset) => (
                     <button key={preset.name} class="min-h-11 px-3 border rounded-full"
@@ -186,10 +205,11 @@ function App() {
                       style={matchShift(windowStart, windowEnd)?.name === preset.name
                         ? { background: "#B8332A", color: "#FAF7F2" } : undefined}
                       onClick={() => { setWindowStart(preset.start); setWindowEnd(preset.end); }}>
-                      {preset.name} {preset.start}–{preset.end}
+                      <span class="block font-semibold">{preset.name.replace(" Shift", "").replace("Morning Holiday", "Holiday Day").replace("Night Holiday", "Holiday Night")}</span>
+                      <span class="block font-mono text-sm">{preset.start}–{preset.end}</span>
                     </button>
                   ))}
-                </span>
+                </span></span>
               ))}
               {matchShift(windowStart, windowEnd) === null && (
                 <span class="border px-2 py-1 text-sm">Custom / Overtime</span>
@@ -219,9 +239,39 @@ function App() {
             {(windowFloat ?? 0) < 0 && <div class="text-sm text-red-600">Overrun</div>}</div>
         </section>
         <section class="border p-3 my-3 overflow-x-auto" aria-label="Timeline">
+          <div class="flex flex-wrap items-center gap-2">
+            <strong>Timeline</strong>
+            <span class="text-sm">Shift Window · Test Run · Outside Shift / Overlap</span>
+            <span class="flex-1" />
+            {(["shift", "logs"] as const).map((mode) => (
+              <button key={mode} class="min-h-11 px-3 border" aria-pressed={viewMode === mode}
+                style={viewMode === mode ? { background: "#B8332A", color: "#FAF7F2" } : undefined}
+                onClick={() => setViewMode(mode)}>
+                {mode === "shift" ? "Shift View" : "Logs Only"}
+              </button>
+            ))}
+          </div>
           <svg viewBox={`0 0 720 ${records.length * 36 + 44}`} class="min-w-[560px] w-full" role="img">
+            {shift && (
+              <g>
+                <rect x={180 + ((shift[0] - viewStart) / spanMs) * 520} y="18"
+                  width={Math.max(((shift[1] - shift[0]) / spanMs) * 520, 0)}
+                  height={records.length * 36 + 6} fill="#B8332A" opacity="0.12" />
+                {[shift[0], shift[1]].map((boundary) => (
+                  <g key={boundary}>
+                    <line x1={180 + ((boundary - viewStart) / spanMs) * 520} y1="18"
+                      x2={180 + ((boundary - viewStart) / spanMs) * 520}
+                      y2={records.length * 36 + 24} stroke="#B8332A" strokeDasharray="4 3" />
+                    <text x={180 + ((boundary - viewStart) / spanMs) * 520} y={records.length * 36 + 40}
+                      fill="currentColor" fontSize="10" textAnchor="middle">
+                      Shift {formatClock24h(boundary)}
+                    </text>
+                  </g>
+                ))}
+              </g>
+            )}
             {ticks.map((t) => {
-              const x = 180 + ((t - minStart) / spanMs) * 520;
+              const x = 180 + ((t - viewStart) / spanMs) * 520;
               const midnight = new Date(t).getHours() === 0 && new Date(t).getMinutes() === 0;
               return (
                 <g key={t}>
@@ -234,14 +284,14 @@ function App() {
               );
             })}
             {records.map((r, i) => {
-              const x = 180 + ((r.startMs - minStart) / spanMs) * 520;
+              const x = 180 + ((r.startMs - viewStart) / spanMs) * 520;
               const width = Math.max(((r.endMs - r.startMs) / spanMs) * 520, 2);
               return (
                 <g key={`${r.fileName}-${r.startMs}`} onClick={() => setSelected(r)} class="cursor-pointer">
                   <text x="0" y={i * 36 + 40} fill="currentColor" fontSize="11">
                     {i + 1}. {r.fileName.slice(0, 24)}
                   </text>
-                  <rect x={x} y={i * 36 + 26} width={width} height="20" rx="3" fill="#B8332A"
+                  <rect x={x} y={i * 36 + 26} width={width} height="20" rx="3" fill={isOutsideShift(r, shift) ? "#D97706" : "#B8332A"}
                     stroke={selected === r ? "currentColor" : "none"} strokeWidth="2" />
                 </g>
               );
@@ -252,6 +302,7 @@ function App() {
               <strong>{selected.fileName}</strong>
               <p class="font-mono">{format24h(selected.startMs)} → {format24h(selected.endMs)}</p>
               <p>Duration: {formatDuration((selected.endMs - selected.startMs) / 1000)}</p>
+              {isOutsideShift(selected, shift) && <p>Outside shift window</p>}
               {selected.comments && <p>{selected.comments}</p>}
             </div>
           )}

@@ -106,3 +106,41 @@ describe("shift presets", () => {
     expect(matchShift("0830", "1730")).toBeNull();
   });
 });
+
+import { anchorShiftToLogs, isOutsideShift, timelineRange } from "./schedule";
+
+const rec = (s: string, e: string): MeasurementRecord => ({
+  fileName: "x.csv", startMs: new Date(s).getTime(), endMs: new Date(e).getTime(),
+  method: "", comments: "",
+});
+
+describe("shift anchoring and timeline range", () => {
+  const logs = [rec("2026-06-26T01:50:15", "2026-06-26T02:36:17")];
+  it("evening shift anchors back to D-1 for after-midnight logs", () => {
+    const shift = anchorShiftToLogs("17:30", "02:00", logs)!;
+    expect(format24h(shift[0])).toBe("2026/06/25 17:30:00");
+    expect(format24h(shift[1])).toBe("2026/06/26 02:00:00");
+  });
+  it("night shift anchors on D; holiday night spans +1d", () => {
+    const night = anchorShiftToLogs("01:30", "09:00", logs)!;
+    expect(format24h(night[0])).toBe("2026/06/26 01:30:00");
+    const holiday = anchorShiftToLogs("21:00", "09:00", logs)!;
+    expect((holiday[1] - holiday[0]) / 3600000).toBe(12);
+  });
+  it("zero overlap falls back to D", () => {
+    const noon = [rec("2026-06-26T12:00:00", "2026-06-26T13:00:00")];
+    const shift = anchorShiftToLogs("01:30", "02:00", noon)!;
+    expect(format24h(shift[0])).toBe("2026/06/26 01:30:00");
+  });
+  it("shift view unions ranges and changes with the shift", () => {
+    const night = anchorShiftToLogs("01:30", "09:00", logs)!;
+    const morning = anchorShiftToLogs("09:00", "18:00", logs)!;
+    const a = timelineRange("shift", night, logs);
+    const b = timelineRange("shift", morning, logs);
+    expect(b[1] - b[0]).toBeGreaterThan(a[1] - a[0]);
+    const logsOnly = timelineRange("logs", night, logs);
+    expect(logsOnly[0]).toBe(logs[0].startMs);
+    expect(isOutsideShift(logs[0], morning)).toBe(true);
+    expect(isOutsideShift(logs[0], night)).toBe(false);
+  });
+});
