@@ -1,5 +1,7 @@
 # Test-Time-Calculator
 
+![Python TypeScript](https://img.shields.io/badge/Python-TypeScript-0F4C81?style=flat-square&labelColor=24292F) ![Log Parsing 24h Timeline](https://img.shields.io/badge/Log%20Parsing-24h%20Timeline-0F766E?style=flat-square&labelColor=24292F) [![Live Demo](https://img.shields.io/badge/Live-Demo-9A3412?style=flat-square&labelColor=24292F)](https://asrock0805.github.io/Test-Time-Calculator/) ![License MIT](https://img.shields.io/badge/License-MIT-15803D?style=flat-square&labelColor=24292F)
+
 Live Demo (Web Interface): https://asrock0805.github.io/Test-Time-Calculator/
 
 ## Overview
